@@ -6,7 +6,8 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any, TypeVar, Optional, Sequence
+
 
 import numpy as np
 import torch
@@ -243,3 +244,79 @@ class SpecAugment:
 
         # (..., C, freq, T) -> (T, ..., C, freq)
         return x.movedim(-1, 0)
+
+
+@dataclass
+class MaskElectrodes:
+    """
+    Zero out electrode channels in stacked tensor.
+
+    Input:
+      raw:  (T, B=2, C=16)
+      spec: (T, B=2, C=16, F)
+    """
+    num_channels_per_band: int = 16
+    mode: str = "first"          # "first" | "random_fixed"
+    seed: int = 0
+    band: str = "both"           # "both" | "left" | "right"
+    electrode_channels: int = 16
+    band_dim: int = 1
+    chan_dim: int = 2
+
+    def __post_init__(self):
+        assert 1 <= self.num_channels_per_band <= self.electrode_channels
+        assert self.mode in {"first", "random_fixed"}
+        assert self.band in {"both", "left", "right"}
+
+        g = torch.Generator().manual_seed(self.seed)
+
+        if self.mode == "first":
+            keep = torch.arange(self.num_channels_per_band, dtype=torch.long)
+        else:
+            keep = torch.randperm(self.electrode_channels, generator=g)[: self.num_channels_per_band].to(torch.long)
+
+        self.keep = keep
+
+        # build a (C,) mask of 0/1
+        mask = torch.zeros(self.electrode_channels, dtype=torch.float32)
+        mask[self.keep] = 1.0
+        self.mask = mask  # (C,)
+
+    def __call__(self, x: torch.Tensor) -> torch.Tensor:
+        # x: (T, B, C) or (T, B, C, F)
+        assert x.dim() in (3, 4), f"Expected (T,B,C) or (T,B,C,F), got {tuple(x.shape)}"
+        assert x.shape[self.band_dim] == 2, f"Expected B=2 at dim={self.band_dim}, got {x.shape}"
+        assert x.shape[self.chan_dim] == self.electrode_channels, f"Expected C=16 at dim={self.chan_dim}, got {x.shape}"
+
+        m = self.mask.to(device=x.device, dtype=x.dtype)  # (C,)
+
+        # expand mask to broadcast across all other dims
+        # for (T,B,C):     m -> (1,1,C)
+        # for (T,B,C,F):   m -> (1,1,C,1)
+        shape = [1] * x.dim()
+        shape[self.chan_dim] = self.electrode_channels
+        m = m.view(*shape)
+
+        # optionally zero an entire band
+        if self.band != "both":
+            # make a band mask (B,)
+            bmask = torch.zeros(2, device=x.device, dtype=x.dtype)
+            bmask[0 if self.band == "left" else 1] = 1.0
+            bshape = [1] * x.dim()
+            bshape[self.band_dim] = 2
+            bmask = bmask.view(*bshape)
+            m = m * bmask
+
+        return x * m
+
+
+@dataclass
+class TemporalDownsample:
+    factor: int = 2
+
+    def __post_init__(self):
+        assert self.factor in (2, 4, 8)
+
+    def __call__(self, x: torch.Tensor) -> torch.Tensor:
+        # works for (T,B,C) or (T,B,C,F)
+        return x[:: self.factor, ...]

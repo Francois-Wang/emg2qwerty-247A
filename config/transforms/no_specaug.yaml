@@ -1,0 +1,10 @@
+# @package _global_
+defaults:
+  - full_aug
+
+transforms:
+  train:
+    - ${to_tensor}
+    - ${band_rotation}
+    - ${temporal_jitter}
+    - ${logspec}

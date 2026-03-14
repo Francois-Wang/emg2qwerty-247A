@@ -1,0 +1,17 @@
+# @package _global_
+
+module:
+  _target_: emg2qwerty.lightning.SubsampleTransformerCTCModule
+  in_features: 144
+  mlp_features: [384]
+  d_model: 256
+  nhead: 8
+  num_encoder_layers: 4
+  dim_feedforward: 1024
+  dropout: 0.1
+  chunk_size: 2000
+
+datamodule:
+  _target_: emg2qwerty.lightning.WindowedEMGDataModuleForTransformer
+  window_length: 2000
+  padding: [450, 50]

@@ -1,0 +1,9 @@
+# @package _global_
+defaults: [full_aug]
+
+transforms:
+  train:
+    - ${to_tensor}
+    - ${band_rotation}
+    - ${logspec}
+    - ${specaug}
